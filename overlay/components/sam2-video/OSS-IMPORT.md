@@ -36,8 +36,10 @@ itself.
 Two entry points, both native CVAT API calls:
 
 * **Tasks page → 「从 OSS 桶导入」** (right of the `+` button, injected by
-  `components/sam2-video/oss-import.js`): browse folders/files
-  (`/api/cloudstorages/1/content-v2`), tick videos, click 「导入选中文件」.
+  `components/sam2-video/oss-import.js`; styled with CVAT's Ant Design scope
+  class and placed on the same 32 px toolbar line): browse folders/files
+  (`/api/cloudstorages/1/content-v2`), tick videos **or a whole folder**
+  (e.g. `原始图片/`), click 「导入选中文件」.
   Each file becomes a task named after the file, with:
   - the 14 Mask labels copied from task #2,
   - image_quality 70, chunk 72, lexicographical, zip chunks + cache,
@@ -58,6 +60,7 @@ folder browser lives in the import dialog / task creation dialog.
 | Native API import of 3 small JPGs (`原始图片/0001..0003.jpg`) | task 31: 3 frames, 1 job, frame fetch ok (deleted afterwards) |
 | UI dialog on `/tasks` | button visible, folders browsed, 3 images ticked and imported → tasks #32–34 created with the 14 labels, 1 job each (deleted afterwards) |
 | UI dialog with video `手术视频2/20260602185008-8.mp4` (435 MB) via API path | task 35: **7,259 frames, interpolation, 1 job**, 148 s (deleted afterwards) |
+| Folder `原始图片/` (1071 JPGs) through the UI dialog checkbox | task 37: **1071 frames, annotation mode, 1 job**, 18 s; first frame name `原始图片/0001.jpg` (deleted afterwards) |
 
 No existing task was modified (Task list after cleanup: same 11 tasks).
 
@@ -71,4 +74,4 @@ No existing task was modified (Task list after cleanup: same 11 tasks).
 * The Cloud Storage is owned by `cvatadmin`, no organization.
 * Base UI image `cvat/ui:sam2-video-v1` had been pruned from Docker; it was
   rebuilt from `cvat/ui:v2.80.0` before building the new UI image
-  `cvat/ui:sam2-multi-gpu-v11-oss-import` (script cache `oss-import.js?v=1`).
+  `cvat/ui:sam2-multi-gpu-v13-oss-folder` (script cache `oss-import.js?v=3`).

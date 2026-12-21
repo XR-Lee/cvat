@@ -14,7 +14,7 @@ services:
       traefik.http.routers.cvat.rule: "HostRegexp(`^.+$`) && (PathPrefix(`/api/`) || PathPrefix(`/static/`) || PathPrefix(`/admin`) || PathPrefix(`/django-rq`))"
 
   cvat_ui:
-    image: cvat/ui:sam2-multi-gpu-v11-oss-import
+    image: cvat/ui:sam2-multi-gpu-v13-oss-folder
     labels:
       traefik.http.routers.cvat-ui.rule: "HostRegexp(`^.+$`)"
 

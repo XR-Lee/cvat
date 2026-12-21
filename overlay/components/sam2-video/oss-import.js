@@ -54,7 +54,7 @@
         dialog.style.cssText = 'width:860px;max-width:95vw;max-height:92vh;border:1px solid #91caff;border-radius:10px;padding:20px;overflow:auto';
         dialog.innerHTML = `
             <h2 style="margin:0 0 6px">\u4ece OSS \u6876\u5bfc\u5165\u89c6\u9891</h2>
-            <p style="margin:0 0 10px;font-size:13px;color:#595959" data-role="storage-info">\u6b63\u5728\u8bfb\u53d6\u4e91\u5b58\u50a8\u2026</p>
+            <p style="margin:0 0 4px;font-size:13px;color:#595959" data-role="storage-info">\u6b63\u5728\u8bfb\u53d6\u4e91\u5b58\u50a8\u2026</p>
             <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
                 <button type="button" data-role="up">\u2191 \u4e0a\u4e00\u7ea7</button>
                 <span data-role="path" style="font-family:monospace;font-size:13px"></span>
@@ -63,6 +63,7 @@
             <div data-role="list" style="border:1px solid #d9d9d9;border-radius:6px;min-height:200px;max-height:46vh;overflow:auto"></div>
             <p data-role="selection" style="font-size:13px;margin:10px 0 4px"></p>
             <p style="font-size:12px;color:#8c8c8c;margin:0 0 10px">
+                \u52fe\u9009\u6587\u4ef6\u5939 = \u5bfc\u5165\u6574\u4e2a\u76ee\u5f55\u5185\u7684\u6240\u6709\u6587\u4ef6\uff08\u9002\u7528\u4e8e\u9010\u5e27\u56fe\u7247\u5e8f\u5217\uff0c\u5982 \u300c\u539f\u59cb\u56fe\u7247/\u300d\uff09\u3002\n
                 \u65b0\u4efb\u52a1\u4f7f\u7528\u4e0e\u4efb\u52a1 #2 \u76f8\u540c\u7684 14 \u4e2a Mask \u6807\u7b7e\uff1b\u53c2\u6570\uff1aimage_quality 70\u3001chunk 72\u3001lexicographical\u3002\u5bfc\u5165\u540e\u81ea\u52a8\u4e0b\u8f7d\u5230 CVAT\uff0c\u751f\u6210 1 \u4e2a job\u3002
             </p>
             <pre data-role="log" style="font-size:12px;background:#fafafa;border:1px solid #eee;border-radius:6px;padding:8px;min-height:44px;max-height:160px;overflow:auto;white-space:pre-wrap;margin:0 0 12px"></pre>
@@ -110,10 +111,13 @@
         }
 
         function renderSelection() {
-            const videos = [...selected.keys()].filter((key) => /\.(mp4|mov|mkv|avi|webm)$/i.test(key));
-            selectionEl.textContent = selected.size
-                ? `\u5df2\u9009 ${selected.size} \u4e2a\u6587\u4ef6${videos.length ? `\uff08\u89c6\u9891 ${videos.length} \u4e2a\uff09` : ''}\uff1a${[...selected.keys()].map(baseName).slice(0, 3).join('  ')}${selected.size > 3 ? ' \u2026' : ''}`
-                : '\u672a\u9009\u62e9\u6587\u4ef6\uff08\u52fe\u9009\u8981\u5bfc\u5165\u7684\u89c6\u9891\uff09';
+            const keys = [...selected.keys()];
+            const folders = keys.filter((key) => key.endsWith('/'));
+            const files = keys.filter((key) => !key.endsWith('/'));
+            const videos = files.filter((key) => /\.(mp4|mov|mkv|avi|webm)$/i.test(key));
+            selectionEl.textContent = keys.length
+                ? `\u5df2\u9009 ${files.length} \u4e2a\u6587\u4ef6${folders.length ? ` + ${folders.length} \u4e2a\u6587\u4ef6\u5939` : ''}${files.length ? `\uff08\u89c6\u9891 ${videos.length} \u4e2a\uff09` : ''}\uff1a${keys.map((key) => (key.endsWith('/') ? `${baseName(key)}/` : baseName(key))).slice(0, 3).join('  ')}${keys.length > 3 ? ' \u2026' : ''}`
+                : '\u672a\u9009\u62e9\uff08\u52fe\u9009\u89c6\u9891\u6216\u6574\u4e2a\u6587\u4ef6\u5939\uff09';
             importButton.disabled = running || selected.size === 0;
         }
 
@@ -137,10 +141,10 @@
                 checkCell.style.cssText = 'width:26px;padding:6px 8px';
                 const check = document.createElement('input');
                 check.type = 'checkbox';
-                check.disabled = isDir;
                 check.checked = selected.has(key);
+                check.title = isDir ? '勾选整个文件夹' : '';
                 check.addEventListener('change', () => {
-                    if (check.checked) selected.set(key, entry.mime_type || '');
+                    if (check.checked) selected.set(key, isDir ? 'DIR' : (entry.mime_type || ''));
                     else selected.delete(key);
                     renderSelection();
                 });
@@ -230,8 +234,10 @@
                 const created = [];
                 for (const key of keys) {
                     if (cancelled) { log('\u5df2\u53d6\u6d88'); break; }
-                    const name = baseName(key).replace(/\.[^.]+$/, '');
-                    log(`\u2192 ${baseName(key)} \u5f00\u59cb\u2026`);
+                    const isFolder = key.endsWith('/');
+                    const rawName = isFolder ? key.replace(/\/$/, '').split('/').pop() : baseName(key);
+                    const name = isFolder ? rawName : rawName.replace(/\.[^.]+$/, '');
+                    log(`\u2192 ${isFolder ? rawName + '/' : rawName} \u5f00\u59cb\u2026`);
                     const task = await apiJson('/api/tasks', {
                         method: 'POST', headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ name, labels }),
@@ -282,11 +288,24 @@
         const button = document.createElement('button');
         button.id = BUTTON_ID;
         button.type = 'button';
-        button.className = 'ant-btn ant-btn-default';
-        button.style.cssText = 'margin-left:8px;font-size:13px';
+        // CVAT uses Ant Design CSS-in-JS: a generated css-* scope class carries the
+        // button styles. Reuse the sibling "+" button's scope class so this button
+        // matches natively (a plain ant-btn class renders as an unstyled browser button).
+        const scope = [...(dropdown.classList || [])].filter((name) => name.startsWith('css-'));
+        button.className = ['ant-btn', ...scope, 'ant-btn-default'].join(' ');
+        button.style.cssText = 'height:32px';
         button.textContent = '\u4ece OSS \u6876\u5bfc\u5165';
         button.title = '\u6d4f\u89c8\u963f\u91cc\u4e91 OSS \u6876\u5185\u5bb9\u5e76\u4e00\u952e\u521b\u5efa\u6807\u6ce8\u4efb\u52a1';
         button.addEventListener('click', openDialog);
+        // The "+" button lives in a plain block <div>; a second button would
+        // wrap onto its own line. Lay that wrapper out as a flex row so both
+        // sit on the same toolbar line.
+        const wrapper = dropdown.parentElement;
+        if (wrapper) {
+            wrapper.style.display = 'flex';
+            wrapper.style.alignItems = 'center';
+            wrapper.style.gap = '8px';
+        }
         dropdown.insertAdjacentElement('afterend', button);
     }
 

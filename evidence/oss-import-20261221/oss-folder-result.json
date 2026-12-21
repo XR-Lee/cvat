@@ -1,0 +1,24 @@
+{
+  "task": 37,
+  "size": 1071,
+  "mode": "annotation",
+  "style": {
+    "ours": {
+      "bg": "rgb(255, 255, 255)",
+      "color": "rgba(0, 0, 0, 0.88)",
+      "radius": "6px",
+      "height": 32,
+      "y": 64,
+      "cls": "ant-btn css-n0gjrg ant-btn-default"
+    },
+    "plus": {
+      "bg": "rgb(22, 119, 255)",
+      "color": "rgb(255, 255, 255)",
+      "radius": "6px",
+      "height": 32,
+      "y": 64,
+      "cls": "ant-btn css-n0gjrg ant-btn-primary ant-btn-icon-only cvat-create-task-dropdown"
+    }
+  },
+  "errors": []
+}
