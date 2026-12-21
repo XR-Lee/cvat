@@ -6,19 +6,66 @@ services:
       CVAT_HOST: cvat.lxrserver.xyz
       CVAT_BASE_URL: https://cvat.lxrserver.xyz
       CVAT_CSRF_TRUSTED_ORIGINS: https://cvat.lxrserver.xyz,http://cvat.lxrserver.xyz,http://127.0.0.1:18080,http://localhost:18080
+      AWS_CONFIG_FILE: /home/django/.aws/config
     volumes:
       - ./production.public.py:/opt/cvat/cvat/settings/production.py:ro
+      - ./aws-config:/home/django/.aws:ro
     labels:
       traefik.http.routers.cvat.rule: "HostRegexp(`^.+$`) && (PathPrefix(`/api/`) || PathPrefix(`/static/`) || PathPrefix(`/admin`) || PathPrefix(`/django-rq`))"
 
   cvat_ui:
-    image: cvat/ui:sam2-multi-gpu-v10-export-in-dialog
+    image: cvat/ui:sam2-multi-gpu-v11-oss-import
     labels:
       traefik.http.routers.cvat-ui.rule: "HostRegexp(`^.+$`)"
+
+  cvat_worker_utils:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
+
+  cvat_worker_import:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
+
+  cvat_worker_export:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
 
   cvat_worker_annotation:
     environment:
       CVAT_NUCLIO_DEFAULT_TIMEOUT: "600"
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
+
+  cvat_worker_webhooks:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
+
+  cvat_worker_quality_reports:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
+
+  cvat_worker_chunks:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
+
+  cvat_worker_consensus:
+    environment:
+      AWS_CONFIG_FILE: /home/django/.aws/config
+    volumes:
+      - ./aws-config:/home/django/.aws:ro
 
   traefik:
     environment:

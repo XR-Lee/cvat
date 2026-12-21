@@ -1,0 +1,299 @@
+/* CVAT Community plugin: browse the Aliyun OSS bucket inside CVAT and import
+ * videos as annotation tasks (each task gets one job for the whole clip,
+ * same settings as the existing P02/P03 tasks).
+ *
+ * The bucket is registered as a native CVAT Cloud Storage (AWS_S3_BUCKET with
+ * a custom endpoint + virtual-hosted addressing). This plugin only adds the
+ * convenience UI on the Tasks page: it lists the bucket through CVAT's own
+ * /api/cloudstorages/<id>/content-v2 API and creates tasks through the normal
+ * /api/tasks and /api/tasks/<id>/data endpoints.
+ */
+(() => {
+    'use strict';
+    const BUTTON_ID = 'cvat-oss-import-button';
+    const DIALOG_ID = 'cvat-oss-import-dialog';
+    const BUCKET = 'oss-pai-zcwendo-op-cq';
+    const TEMPLATE_TASK = 2; // labels are copied from this task
+    const PAGE_SIZE = 100;
+    const SCAN_MS = 1000;
+
+    function csrfToken() {
+        const match = document.cookie.match(/(?:^|\s)csrftoken=([^;]+)/);
+        return match ? decodeURIComponent(match[1]) : '';
+    }
+
+    async function apiJson(path, init) {
+        const response = await fetch(path, {
+            credentials: 'same-origin',
+            ...init,
+            headers: {
+                Accept: 'application/vnd.cvat+json',
+                ...(init && init.method && init.method !== 'GET' ? { 'X-CSRFToken': csrfToken() } : {}),
+                ...(init?.headers || {}),
+            },
+        });
+        if (!response.ok) throw new Error(`${path} -> HTTP ${response.status}`);
+        return response.json();
+    }
+
+    function formatSize(bytes) {
+        if (!bytes && bytes !== 0) return '';
+        if (bytes >= 2 ** 30) return `${(bytes / 2 ** 30).toFixed(2)} GiB`;
+        if (bytes >= 2 ** 20) return `${(bytes / 2 ** 20).toFixed(1)} MB`;
+        return `${(bytes / 2 ** 10).toFixed(0)} KB`;
+    }
+
+    function baseName(path) {
+        return path.replace(/\/$/, '').split('/').pop();
+    }
+
+    async function openDialog() {
+        document.getElementById(DIALOG_ID)?.remove();
+        const dialog = document.createElement('dialog');
+        dialog.id = DIALOG_ID;
+        dialog.style.cssText = 'width:860px;max-width:95vw;max-height:92vh;border:1px solid #91caff;border-radius:10px;padding:20px;overflow:auto';
+        dialog.innerHTML = `
+            <h2 style="margin:0 0 6px">\u4ece OSS \u6876\u5bfc\u5165\u89c6\u9891</h2>
+            <p style="margin:0 0 10px;font-size:13px;color:#595959" data-role="storage-info">\u6b63\u5728\u8bfb\u53d6\u4e91\u5b58\u50a8\u2026</p>
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+                <button type="button" data-role="up">\u2191 \u4e0a\u4e00\u7ea7</button>
+                <span data-role="path" style="font-family:monospace;font-size:13px"></span>
+                <button type="button" data-role="refresh" style="margin-left:auto">\u5237\u65b0</button>
+            </div>
+            <div data-role="list" style="border:1px solid #d9d9d9;border-radius:6px;min-height:200px;max-height:46vh;overflow:auto"></div>
+            <p data-role="selection" style="font-size:13px;margin:10px 0 4px"></p>
+            <p style="font-size:12px;color:#8c8c8c;margin:0 0 10px">
+                \u65b0\u4efb\u52a1\u4f7f\u7528\u4e0e\u4efb\u52a1 #2 \u76f8\u540c\u7684 14 \u4e2a Mask \u6807\u7b7e\uff1b\u53c2\u6570\uff1aimage_quality 70\u3001chunk 72\u3001lexicographical\u3002\u5bfc\u5165\u540e\u81ea\u52a8\u4e0b\u8f7d\u5230 CVAT\uff0c\u751f\u6210 1 \u4e2a job\u3002
+            </p>
+            <pre data-role="log" style="font-size:12px;background:#fafafa;border:1px solid #eee;border-radius:6px;padding:8px;min-height:44px;max-height:160px;overflow:auto;white-space:pre-wrap;margin:0 0 12px"></pre>
+            <div style="display:flex;justify-content:flex-end;gap:10px">
+                <button type="button" data-role="close">\u5173\u95ed</button>
+                <button type="button" data-role="import" style="font-weight:600">\u5bfc\u5165\u9009\u4e2d\u6587\u4ef6</button>
+            </div>`;
+        document.body.appendChild(dialog);
+        dialog.showModal();
+
+        const $ = (role) => dialog.querySelector(`[data-role="${role}"]`);
+        const listEl = $('list'), pathEl = $('path'), logEl = $('log');
+        const selectionEl = $('selection'), importButton = $('import'), closeButton = $('close');
+        const upButton = $('up'), refreshButton = $('refresh'), infoEl = $('storage-info');
+        let storageId = null;
+        let prefix = '';
+        let nextToken = null;
+        let entries = [];
+        let selected = new Map();   // key -> mime_type
+        let running = false;
+        let cancelled = false;
+
+        function log(line) {
+            logEl.textContent += `${line}\n`;
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function renderPath() {
+            const segments = prefix.split('/').filter(Boolean);
+            pathEl.innerHTML = '';
+            const root = document.createElement('a');
+            root.href = '#'; root.textContent = '/';
+            root.addEventListener('click', (event) => { event.preventDefault(); load(''); });
+            pathEl.appendChild(root);
+            let acc = '';
+            for (const segment of segments) {
+                acc += `${segment}/`;
+                const target = acc;
+                const link = document.createElement('a');
+                link.href = '#'; link.textContent = `${segment}/`;
+                link.style.marginLeft = '2px';
+                link.addEventListener('click', (event) => { event.preventDefault(); load(target); });
+                pathEl.appendChild(link);
+            }
+        }
+
+        function renderSelection() {
+            const videos = [...selected.keys()].filter((key) => /\.(mp4|mov|mkv|avi|webm)$/i.test(key));
+            selectionEl.textContent = selected.size
+                ? `\u5df2\u9009 ${selected.size} \u4e2a\u6587\u4ef6${videos.length ? `\uff08\u89c6\u9891 ${videos.length} \u4e2a\uff09` : ''}\uff1a${[...selected.keys()].map(baseName).slice(0, 3).join('  ')}${selected.size > 3 ? ' \u2026' : ''}`
+                : '\u672a\u9009\u62e9\u6587\u4ef6\uff08\u52fe\u9009\u8981\u5bfc\u5165\u7684\u89c6\u9891\uff09';
+            importButton.disabled = running || selected.size === 0;
+        }
+
+        function renderEntries() {
+            listEl.innerHTML = '';
+            if (!entries.length) {
+                const empty = document.createElement('div');
+                empty.style.cssText = 'padding:16px;color:#8c8c8c';
+                empty.textContent = '\u6b64\u6587\u4ef6\u5939\u4e3a\u7a7a';
+                listEl.appendChild(empty);
+                return;
+            }
+            const table = document.createElement('table');
+            table.style.cssText = 'width:100%;border-collapse:collapse;font-size:13px';
+            for (const entry of entries) {
+                const row = document.createElement('tr');
+                row.style.borderBottom = '1px solid #f0f0f0';
+                const isDir = entry.type === 'DIR';
+                const key = isDir ? `${prefix}${entry.name}/` : `${prefix}${entry.name}`;
+                const checkCell = document.createElement('td');
+                checkCell.style.cssText = 'width:26px;padding:6px 8px';
+                const check = document.createElement('input');
+                check.type = 'checkbox';
+                check.disabled = isDir;
+                check.checked = selected.has(key);
+                check.addEventListener('change', () => {
+                    if (check.checked) selected.set(key, entry.mime_type || '');
+                    else selected.delete(key);
+                    renderSelection();
+                });
+                checkCell.appendChild(check);
+                const nameCell = document.createElement('td');
+                nameCell.style.cssText = 'padding:6px 4px';
+                if (isDir) {
+                    const link = document.createElement('a');
+                    link.href = '#'; link.textContent = `\ud83d\udcc1 ${entry.name}/`; link.style.fontWeight = '600';
+                    link.addEventListener('click', (event) => { event.preventDefault(); load(key); });
+                    nameCell.appendChild(link);
+                } else {
+                    nameCell.textContent = `\ud83d\udcc4 ${entry.name}`;
+                }
+                const typeCell = document.createElement('td');
+                typeCell.style.cssText = 'padding:6px 8px;color:#595959;text-align:right;font-size:12px';
+                typeCell.textContent = isDir ? 'DIR' : (entry.mime_type || '');
+                row.appendChild(checkCell); row.appendChild(nameCell); row.appendChild(typeCell);
+                table.appendChild(row);
+            }
+            listEl.appendChild(table);
+            if (nextToken) {
+                const more = document.createElement('button');
+                more.type = 'button'; more.textContent = '\u52a0\u8f7d\u66f4\u591a';
+                more.style.cssText = 'margin:8px';
+                more.addEventListener('click', () => loadPage(true));
+                listEl.appendChild(more);
+            }
+        }
+
+        async function loadPage(appending) {
+            const params = new URLSearchParams({ prefix, page_size: String(PAGE_SIZE) });
+            if (appending && nextToken) params.set('next_token', nextToken);
+            try {
+                const data = await apiJson(`/api/cloudstorages/${storageId}/content-v2?${params}`);
+                entries = appending ? entries.concat(data.content || []) : (data.content || []);
+                nextToken = data.next || null;
+                renderPath(); renderEntries();
+            } catch (error) {
+                log(`\u5217\u76ee\u5f55\u5931\u8d25\uff1a${error.message}`);
+            }
+        }
+
+        function load(newPrefix) {
+            prefix = newPrefix;
+            nextToken = null;
+            loadPage(false);
+        }
+
+        upButton.addEventListener('click', () => {
+            if (!prefix) return;
+            const parts = prefix.replace(/\/$/, '').split('/');
+            parts.pop();
+            load(parts.length ? `${parts.join('/')}/` : '');
+        });
+        refreshButton.addEventListener('click', () => load(prefix));
+        closeButton.addEventListener('click', () => {
+            if (running) { cancelled = true; return; }
+            dialog.close(); dialog.remove();
+        });
+        renderSelection();
+
+        // init: find the OSS cloud storage
+        try {
+            const response = await apiJson('/api/cloudstorages?page_size=100');
+            const storages = response.results || [];
+            const oss = storages.find((item) => item.resource === BUCKET) || storages.find((item) => item.provider_type === 'AWS_S3_BUCKET');
+            if (!oss) throw new Error('\u6ca1\u6709\u627e\u5230\u53ef\u7528\u7684 S3/OSS \u4e91\u5b58\u50a8');
+            storageId = oss.id;
+            infoEl.textContent = `\u4e91\u5b58\u50a8 #${oss.id}\uff1a${oss.display_name}\uff08${oss.resource}\uff09`;
+            load('');
+        } catch (error) {
+            infoEl.textContent = `\u521d\u59cb\u5316\u5931\u8d25\uff1a${error.message}`;
+        }
+
+        importButton.addEventListener('click', async () => {
+            if (running || !selected.size) return;
+            running = true; cancelled = false; importButton.disabled = true; closeButton.textContent = '\u53d6\u6d88';
+            try {
+                const labelsResponse = await apiJson(`/api/labels?task_id=${TEMPLATE_TASK}&page_size=100`);
+                const labels = (labelsResponse.results || []).map((label) => ({
+                    name: label.name, color: label.color, type: label.type,
+                    attributes: label.attributes || [], sublabels: label.sublabels || [],
+                }));
+                if (!labels.length) throw new Error(`\u4efb\u52a1 #${TEMPLATE_TASK} \u6ca1\u6709\u53ef\u590d\u5236\u7684\u6807\u7b7e`);
+                const keys = [...selected.keys()];
+                const created = [];
+                for (const key of keys) {
+                    if (cancelled) { log('\u5df2\u53d6\u6d88'); break; }
+                    const name = baseName(key).replace(/\.[^.]+$/, '');
+                    log(`\u2192 ${baseName(key)} \u5f00\u59cb\u2026`);
+                    const task = await apiJson('/api/tasks', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name, labels }),
+                    });
+                    const dataResponse = await apiJson(`/api/tasks/${task.id}/data`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Upload-Finish': 'true' },
+                        body: JSON.stringify({
+                            server_files: [key], cloud_storage_id: storageId,
+                            image_quality: 70, sorting_method: 'lexicographical',
+                            chunk_size: 72, use_zip_chunks: true, use_cache: true,
+                        }),
+                    });
+                    const rqId = dataResponse.rq_id;
+                    let status = null;
+                    for (;;) {
+                        if (cancelled) { log(`  \u5df2\u53d6\u6d88\uff08\u4efb\u52a1 #${task.id} \u5df2\u521b\u5efa\uff0c\u6570\u636e\u53ef\u80fd\u4ecd\u5728\u5bfc\u5165\uff09`); break; }
+                        status = await apiJson(`/api/requests/${encodeURIComponent(rqId)}`);
+                        if (status.status === 'finished' || status.status === 'failed') break;
+                        await new Promise((resolve) => setTimeout(resolve, 2000));
+                    }
+                    if (status && status.status === 'finished') {
+                        log(`  \u2713 \u4efb\u52a1 #${task.id}\uff08${name}\uff09\u5df2\u521b\u5efa`);
+                        created.push(task.id);
+                    } else {
+                        log(`  \u2717 \u4efb\u52a1 #${task.id} \u5bfc\u5165\u5931\u8d25\uff1a${status ? status.message : '\u672a\u77e5'}`);
+                    }
+                }
+                if (created.length) {
+                    log(`\u5b8c\u6210\uff1a${created.map((id) => `#${id}`).join(', ')}`);
+                }
+            } catch (error) {
+                log(`\u5931\u8d25\uff1a${error.message}`);
+            } finally {
+                running = false; closeButton.textContent = '\u5173\u95ed'; renderSelection();
+            }
+        });
+    }
+
+    function ensureButton() {
+        const dropdown = document.querySelector('.cvat-create-task-dropdown');
+        const onTasks = /^\/tasks\/?$/.test(window.location.pathname);
+        if (!onTasks || !dropdown) {
+            document.getElementById(BUTTON_ID)?.remove();
+            return;
+        }
+        if (document.getElementById(BUTTON_ID)) return;
+        const button = document.createElement('button');
+        button.id = BUTTON_ID;
+        button.type = 'button';
+        button.className = 'ant-btn ant-btn-default';
+        button.style.cssText = 'margin-left:8px;font-size:13px';
+        button.textContent = '\u4ece OSS \u6876\u5bfc\u5165';
+        button.title = '\u6d4f\u89c8\u963f\u91cc\u4e91 OSS \u6876\u5185\u5bb9\u5e76\u4e00\u952e\u521b\u5efa\u6807\u6ce8\u4efb\u52a1';
+        button.addEventListener('click', openDialog);
+        dropdown.insertAdjacentElement('afterend', button);
+    }
+
+    function tick() {
+        try { ensureButton(); } catch (error) { /* page not ready */ }
+    }
+    new MutationObserver(tick).observe(document.body, { childList: true, subtree: true });
+    setInterval(tick, SCAN_MS);
+    tick();
+})();
