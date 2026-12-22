@@ -1,0 +1,18 @@
+{
+  "during1": {
+    "barHidden": false,
+    "text": "已完成 0/1 · 当前 原始图片/ · 处理中 (0s) · 已用 1s",
+    "log": "→ 原始图片/ 开始…\n  · 任务 #40：处理中\n",
+    "indeterminate": true,
+    "buttonDisabled": true
+  },
+  "during2": "已完成 0/1 · 当前 原始图片/ · 处理中 (4s) · 已用 5s",
+  "final": {
+    "text": "全部完成 1/1 · 总用时 20s",
+    "log": "→ 原始图片/ 开始… |   · 任务 #40：处理中 |   · 任务 #40：Task is being saved in database |   ✓ 任务 #40（原始图片）已创建，用时 20s | 完成：#40 | "
+  },
+  "created": [
+    40
+  ],
+  "errors": []
+}

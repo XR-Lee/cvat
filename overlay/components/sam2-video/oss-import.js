@@ -1,6 +1,5 @@
 /* CVAT Community plugin: browse the Aliyun OSS bucket inside CVAT and import
- * videos as annotation tasks (each task gets one job for the whole clip,
- * same settings as the existing P02/P03 tasks).
+ * videos / whole image folders as annotation tasks.
  *
  * The bucket is registered as a native CVAT Cloud Storage (AWS_S3_BUCKET with
  * a custom endpoint + virtual-hosted addressing). This plugin only adds the
@@ -36,15 +35,13 @@
         return response.json();
     }
 
-    function formatSize(bytes) {
-        if (!bytes && bytes !== 0) return '';
-        if (bytes >= 2 ** 30) return `${(bytes / 2 ** 30).toFixed(2)} GiB`;
-        if (bytes >= 2 ** 20) return `${(bytes / 2 ** 20).toFixed(1)} MB`;
-        return `${(bytes / 2 ** 10).toFixed(0)} KB`;
-    }
-
     function baseName(path) {
         return path.replace(/\/$/, '').split('/').pop();
+    }
+
+    function elapsedText(startedAt) {
+        const seconds = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+        return seconds >= 60 ? `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s` : `${seconds}s`;
     }
 
     async function openDialog() {
@@ -53,20 +50,24 @@
         dialog.id = DIALOG_ID;
         dialog.style.cssText = 'width:860px;max-width:95vw;max-height:92vh;border:1px solid #91caff;border-radius:10px;padding:20px;overflow:auto';
         dialog.innerHTML = `
-            <h2 style="margin:0 0 6px">\u4ece OSS \u6876\u5bfc\u5165\u89c6\u9891</h2>
+            <h2 style="margin:0 0 6px">\u4ece OSS \u6876\u5bfc\u5165\u89c6\u9891 / \u56fe\u7247\u96c6</h2>
             <p style="margin:0 0 4px;font-size:13px;color:#595959" data-role="storage-info">\u6b63\u5728\u8bfb\u53d6\u4e91\u5b58\u50a8\u2026</p>
             <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
                 <button type="button" data-role="up">\u2191 \u4e0a\u4e00\u7ea7</button>
                 <span data-role="path" style="font-family:monospace;font-size:13px"></span>
                 <button type="button" data-role="refresh" style="margin-left:auto">\u5237\u65b0</button>
             </div>
-            <div data-role="list" style="border:1px solid #d9d9d9;border-radius:6px;min-height:200px;max-height:46vh;overflow:auto"></div>
+            <div data-role="list" style="border:1px solid #d9d9d9;border-radius:6px;min-height:200px;max-height:42vh;overflow:auto"></div>
             <p data-role="selection" style="font-size:13px;margin:10px 0 4px"></p>
             <p style="font-size:12px;color:#8c8c8c;margin:0 0 10px">
-                \u52fe\u9009\u6587\u4ef6\u5939 = \u5bfc\u5165\u6574\u4e2a\u76ee\u5f55\u5185\u7684\u6240\u6709\u6587\u4ef6\uff08\u9002\u7528\u4e8e\u9010\u5e27\u56fe\u7247\u5e8f\u5217\uff0c\u5982 \u300c\u539f\u59cb\u56fe\u7247/\u300d\uff09\u3002\n
-                \u65b0\u4efb\u52a1\u4f7f\u7528\u4e0e\u4efb\u52a1 #2 \u76f8\u540c\u7684 14 \u4e2a Mask \u6807\u7b7e\uff1b\u53c2\u6570\uff1aimage_quality 70\u3001chunk 72\u3001lexicographical\u3002\u5bfc\u5165\u540e\u81ea\u52a8\u4e0b\u8f7d\u5230 CVAT\uff0c\u751f\u6210 1 \u4e2a job\u3002
+                \u52fe\u9009\u6587\u4ef6 = \u5355\u4e2a\u89c6\u9891 / \u56fe\u7247\u5e8f\u5217\uff1b\u52fe\u9009\u6574\u4e2a\u6587\u4ef6\u5939 = \u6309\u76ee\u5f55\u6574\u6279\u5bfc\u5165\uff08\u5982\u300c\u539f\u59cb\u56fe\u7247/\u300d\u3001\u300cframes_wh/\u300d\uff09\u3002
+                \u65b0\u4efb\u52a1\u4f7f\u7528\u4e0e\u4efb\u52a1 #2 \u76f8\u540c\u7684 14 \u4e2a Mask \u6807\u7b7e\uff1b\u53c2\u6570\uff1aimage_quality 70\u3001chunk 72\u3001lexicographical\u3002
             </p>
-            <pre data-role="log" style="font-size:12px;background:#fafafa;border:1px solid #eee;border-radius:6px;padding:8px;min-height:44px;max-height:160px;overflow:auto;white-space:pre-wrap;margin:0 0 12px"></pre>
+            <div data-role="progress-wrap" style="display:none;margin:8px 0 10px">
+                <progress data-role="progress" max="100" value="0" style="width:100%;height:14px"></progress>
+                <div data-role="progress-text" style="font-size:12px;color:#595959;margin-top:3px;white-space:pre-wrap"></div>
+            </div>
+            <pre data-role="log" style="font-size:12px;background:#fafafa;border:1px solid #eee;border-radius:6px;padding:8px;min-height:44px;max-height:150px;overflow:auto;white-space:pre-wrap;margin:0 0 12px"></pre>
             <div style="display:flex;justify-content:flex-end;gap:10px">
                 <button type="button" data-role="close">\u5173\u95ed</button>
                 <button type="button" data-role="import" style="font-weight:600">\u5bfc\u5165\u9009\u4e2d\u6587\u4ef6</button>
@@ -78,17 +79,39 @@
         const listEl = $('list'), pathEl = $('path'), logEl = $('log');
         const selectionEl = $('selection'), importButton = $('import'), closeButton = $('close');
         const upButton = $('up'), refreshButton = $('refresh'), infoEl = $('storage-info');
+        const progressWrap = $('progress-wrap'), progressEl = $('progress'), progressText = $('progress-text');
         let storageId = null;
         let prefix = '';
         let nextToken = null;
         let entries = [];
-        let selected = new Map();   // key -> mime_type
+        let selected = new Map();   // key -> mime_type ('DIR' for folders)
         let running = false;
         let cancelled = false;
+        let completed = 0;
+        let total = 0;
+        let currentName = '';
+        let currentPhase = '';
+        let currentProgress = null;
+        let runStartedAt = 0;
+        let elapsedTimer = null;
 
         function log(line) {
             logEl.textContent += `${line}\n`;
             logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function renderProgress() {
+            if (!running && completed === 0) return;
+            if (currentProgress !== null && running) {
+                progressEl.value = Math.min(100, ((completed + currentProgress) / Math.max(1, total)) * 100);
+            } else if (running) {
+                progressEl.removeAttribute('value'); // indeterminate: server reports no numeric progress
+            }
+            const parts = [`\u5df2\u5b8c\u6210 ${completed}/${total}`];
+            if (running && currentName) parts.push(`\u5f53\u524d ${currentName}`);
+            if (running && currentPhase) parts.push(currentPhase);
+            parts.push(`\u5df2\u7528 ${elapsedText(runStartedAt)}`);
+            progressText.textContent = parts.join(' \u00b7 ');
         }
 
         function renderPath() {
@@ -103,8 +126,7 @@
                 acc += `${segment}/`;
                 const target = acc;
                 const link = document.createElement('a');
-                link.href = '#'; link.textContent = `${segment}/`;
-                link.style.marginLeft = '2px';
+                link.href = '#'; link.textContent = `${segment}/`; link.style.marginLeft = '2px';
                 link.addEventListener('click', (event) => { event.preventDefault(); load(target); });
                 pathEl.appendChild(link);
             }
@@ -142,7 +164,8 @@
                 const check = document.createElement('input');
                 check.type = 'checkbox';
                 check.checked = selected.has(key);
-                check.title = isDir ? '勾选整个文件夹' : '';
+                check.disabled = running;
+                check.title = isDir ? '\u52fe\u9009\u6574\u4e2a\u6587\u4ef6\u5939' : '';
                 check.addEventListener('change', () => {
                     if (check.checked) selected.set(key, isDir ? 'DIR' : (entry.mime_type || ''));
                     else selected.delete(key);
@@ -207,7 +230,6 @@
         });
         renderSelection();
 
-        // init: find the OSS cloud storage
         try {
             const response = await apiJson('/api/cloudstorages?page_size=100');
             const storages = response.results || [];
@@ -221,8 +243,19 @@
         }
 
         importButton.addEventListener('click', async () => {
-            if (running || !selected.size) return;
+            if (running) return;
+            if (!selected.size) {
+                progressWrap.style.display = 'block';
+                progressEl.removeAttribute('value');
+                progressText.textContent = '\u8bf7\u5148\u52fe\u9009\u8981\u5bfc\u5165\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939';
+                return;
+            }
             running = true; cancelled = false; importButton.disabled = true; closeButton.textContent = '\u53d6\u6d88';
+            runStartedAt = Date.now(); completed = 0; total = selected.size; currentName = ''; currentPhase = '\u51c6\u5907\u4e2d'; currentProgress = null;
+            progressWrap.style.display = 'block'; progressEl.value = 0;
+            renderSelection(); renderProgress();
+            elapsedTimer = setInterval(() => { if (running) renderProgress(); }, 500);
+            dialog.querySelectorAll('[data-role=list] input[type=checkbox]').forEach((check) => { check.disabled = true; });
             try {
                 const labelsResponse = await apiJson(`/api/labels?task_id=${TEMPLATE_TASK}&page_size=100`);
                 const labels = (labelsResponse.results || []).map((label) => ({
@@ -230,14 +263,15 @@
                     attributes: label.attributes || [], sublabels: label.sublabels || [],
                 }));
                 if (!labels.length) throw new Error(`\u4efb\u52a1 #${TEMPLATE_TASK} \u6ca1\u6709\u53ef\u590d\u5236\u7684\u6807\u7b7e`);
-                const keys = [...selected.keys()];
                 const created = [];
-                for (const key of keys) {
+                for (const key of [...selected.keys()]) {
                     if (cancelled) { log('\u5df2\u53d6\u6d88'); break; }
                     const isFolder = key.endsWith('/');
-                    const rawName = isFolder ? key.replace(/\/$/, '').split('/').pop() : baseName(key);
+                    const rawName = baseName(key);
                     const name = isFolder ? rawName : rawName.replace(/\.[^.]+$/, '');
-                    log(`\u2192 ${isFolder ? rawName + '/' : rawName} \u5f00\u59cb\u2026`);
+                    currentName = isFolder ? `${rawName}/` : rawName; currentPhase = '\u521b\u5efa\u4efb\u52a1'; currentProgress = null;
+                    renderProgress();
+                    log(`\u2192 ${currentName} \u5f00\u59cb\u2026`);
                     const task = await apiJson('/api/tasks', {
                         method: 'POST', headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ name, labels }),
@@ -252,27 +286,47 @@
                         }),
                     });
                     const rqId = dataResponse.rq_id;
+                    const itemStartedAt = Date.now();
                     let status = null;
+                    let lastPhase = '';
                     for (;;) {
                         if (cancelled) { log(`  \u5df2\u53d6\u6d88\uff08\u4efb\u52a1 #${task.id} \u5df2\u521b\u5efa\uff0c\u6570\u636e\u53ef\u80fd\u4ecd\u5728\u5bfc\u5165\uff09`); break; }
                         status = await apiJson(`/api/requests/${encodeURIComponent(rqId)}`);
                         if (status.status === 'finished' || status.status === 'failed') break;
-                        await new Promise((resolve) => setTimeout(resolve, 2000));
+                        const phase = (status.message || '').trim() || (status.status === 'queued' ? '\u5728\u961f\u5217\u4e2d' : '\u5904\u7406\u4e2d');
+                        currentPhase = `${phase} (${elapsedText(itemStartedAt)})`;
+                        if (typeof status.progress === 'number' && status.progress > 0) currentProgress = status.progress;
+                        renderProgress();
+                        if (phase !== lastPhase) {
+                            lastPhase = phase;
+                            log(`  \u00b7 \u4efb\u52a1 #${task.id}\uff1a${phase}`);
+                        }
+                        await new Promise((resolve) => setTimeout(resolve, 1000));
                     }
+                    if (cancelled) break;
                     if (status && status.status === 'finished') {
-                        log(`  \u2713 \u4efb\u52a1 #${task.id}\uff08${name}\uff09\u5df2\u521b\u5efa`);
+                        completed += 1; currentProgress = null; currentPhase = '\u5df2\u5b8c\u6210';
+                        log(`  \u2713 \u4efb\u52a1 #${task.id}\uff08${name}\uff09\u5df2\u521b\u5efa\uff0c\u7528\u65f6 ${elapsedText(itemStartedAt)}`);
                         created.push(task.id);
                     } else {
-                        log(`  \u2717 \u4efb\u52a1 #${task.id} \u5bfc\u5165\u5931\u8d25\uff1a${status ? status.message : '\u672a\u77e5'}`);
+                        log(`  \u2717 \u4efb\u52a1 #${task.id} \u5bfc\u5165\u5931\u8d25\uff1a${status ? (status.message || '\u672a\u77e5') : '\u672a\u77e5'}`);
                     }
+                    renderProgress();
                 }
-                if (created.length) {
-                    log(`\u5b8c\u6210\uff1a${created.map((id) => `#${id}`).join(', ')}`);
-                }
+                if (created.length) log(`\u5b8c\u6210\uff1a${created.map((id) => `#${id}`).join(', ')}`);
             } catch (error) {
                 log(`\u5931\u8d25\uff1a${error.message}`);
             } finally {
-                running = false; closeButton.textContent = '\u5173\u95ed'; renderSelection();
+                clearInterval(elapsedTimer);
+                running = false; currentName = ''; closeButton.textContent = '\u5173\u95ed';
+                if (total > 0 && completed === total) {
+                    progressEl.value = 100;
+                    progressText.textContent = `\u5168\u90e8\u5b8c\u6210 ${completed}/${total} \u00b7 \u603b\u7528\u65f6 ${elapsedText(runStartedAt)}`;
+                } else if (total > 0) {
+                    renderProgress();
+                }
+                dialog.querySelectorAll('[data-role=list] input[type=checkbox]').forEach((check) => { check.disabled = false; });
+                renderSelection();
             }
         });
     }

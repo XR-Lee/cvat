@@ -40,6 +40,10 @@ Two entry points, both native CVAT API calls:
   class and placed on the same 32 px toolbar line): browse folders/files
   (`/api/cloudstorages/1/content-v2`), tick videos **or a whole folder**
   (e.g. `原始图片/`), click 「导入选中文件」.
+  While importing the dialog shows a progress bar, current item, server phase,
+  elapsed time and a log; for multiple items the bar is determinate
+  (completed/total), for one item CVAT reports no numeric progress so the bar
+  is indeterminate while the phase/elapsed text ticks every second.
   Each file becomes a task named after the file, with:
   - the 14 Mask labels copied from task #2,
   - image_quality 70, chunk 72, lexicographical, zip chunks + cache,
@@ -61,6 +65,7 @@ folder browser lives in the import dialog / task creation dialog.
 | UI dialog on `/tasks` | button visible, folders browsed, 3 images ticked and imported → tasks #32–34 created with the 14 labels, 1 job each (deleted afterwards) |
 | UI dialog with video `手术视频2/20260602185008-8.mp4` (435 MB) via API path | task 35: **7,259 frames, interpolation, 1 job**, 148 s (deleted afterwards) |
 | Folder `原始图片/` (1071 JPGs) through the UI dialog checkbox | task 37: **1071 frames, annotation mode, 1 job**, 18 s; first frame name `原始图片/0001.jpg` (deleted afterwards) |
+| Progress UI (2026-12-22) | bar visible and indeterminate during a single folder, text `已完成 0/1 · 当前 原始图片/ · 处理中 (0s) · 已用 1s` → updates each second with phase (`Task is being saved in database`) → `全部完成 1/1 · 总用时 20s`; import button disabled with no selection; task #40 created (deleted) |
 
 No existing task was modified (Task list after cleanup: same 11 tasks).
 
@@ -74,4 +79,4 @@ No existing task was modified (Task list after cleanup: same 11 tasks).
 * The Cloud Storage is owned by `cvatadmin`, no organization.
 * Base UI image `cvat/ui:sam2-video-v1` had been pruned from Docker; it was
   rebuilt from `cvat/ui:v2.80.0` before building the new UI image
-  `cvat/ui:sam2-multi-gpu-v13-oss-folder` (script cache `oss-import.js?v=3`).
+  `cvat/ui:sam2-multi-gpu-v14-oss-progress` (script cache `oss-import.js?v=4`).

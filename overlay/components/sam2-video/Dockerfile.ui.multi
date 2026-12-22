@@ -7,5 +7,5 @@ COPY annotated-frames.js /usr/share/nginx/html/annotated-frames.js
 COPY annotated-frame-nav.js /usr/share/nginx/html/annotated-frame-nav.js
 COPY export-annotated.js /usr/share/nginx/html/export-annotated.js
 COPY oss-import.js /usr/share/nginx/html/oss-import.js
-RUN sed -i 's@</body>@<script defer src="/multi-mask-gpu.js?v=frames10-1"></script><script defer src="/annotated-frames.js?v=1"></script><script defer src="/annotated-frame-nav.js?v=1"></script><script defer src="/export-annotated.js?v=2"></script><script defer src="/oss-import.js?v=3"></script></body>@' /usr/share/nginx/html/index.html
+RUN sed -i 's@</body>@<script defer src="/multi-mask-gpu.js?v=frames10-1"></script><script defer src="/annotated-frames.js?v=1"></script><script defer src="/annotated-frame-nav.js?v=1"></script><script defer src="/export-annotated.js?v=2"></script><script defer src="/oss-import.js?v=4"></script></body>@' /usr/share/nginx/html/index.html
 USER 101
